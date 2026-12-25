@@ -1088,9 +1088,8 @@ const isUnlocked=()=>{ try{ return localStorage.getItem('mochi.unlock')==='1'; }
 const normCode=(c)=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const sha256hex=async(str)=>{ const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(str));
   return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join(''); };
-const unlockTry=async(raw)=>{
-  const n=normCode(raw);
-  if(n.length<8 || !(window.crypto&&crypto.subtle)) return {ok:false,err:'short'};
+const GUMROAD_PRODUCT='zxwalo';
+const supabaseRedeem=async(n)=>{
   const h=await sha256hex(n);
   let r;
   try{
@@ -1100,7 +1099,33 @@ const unlockTry=async(raw)=>{
   }catch(e){ return {ok:false,err:'net'}; }
   if(!r.ok) return {ok:false,err:'net'};
   let found=false; try{ found=(await r.json())===true; }catch(e){ return {ok:false,err:'net'}; }
-  if(!found) return {ok:false,err:'code'};
+  return found?{ok:true}:{ok:false,err:'code'};
+};
+const gumroadVerify=async(raw)=>{
+  let r;
+  try{
+    r=await fetch('https://api.gumroad.com/v2/licenses/verify',{method:'POST',
+      headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams({product_id:GUMROAD_PRODUCT,license_key:String(raw).trim()})});
+  }catch(e){ return {ok:false,err:'net'}; }
+  let j=null; try{ j=await r.json(); }catch(e){ return {ok:false,err:r.ok?'net':'code'}; }
+  if(!j || j.success!==true) return {ok:false,err:'code'};
+  const p=j.purchase||{};
+  if(p.refunded||p.chargebacked||p.subscription_cancelled) return {ok:false,err:'code'};
+  return {ok:true};
+};
+const unlockTry=async(raw)=>{
+  const n=normCode(raw);
+  if(!n.length || !(window.crypto&&crypto.subtle)) return {ok:false,err:'short'};
+  let res;
+  if(n.length>=24){
+    res=await gumroadVerify(raw);
+    if(!res.ok){ const s=await supabaseRedeem(n); if(s.ok) res=s; }
+  }else{
+    res=await supabaseRedeem(n);
+    if(!res.ok && res.err==='net'){ const g=await gumroadVerify(raw); if(g.ok) res=g; }
+  }
+  if(!res.ok) return res;
   try{ localStorage.setItem('mochi.unlock','1'); }catch(e){}
   return {ok:true};
 };
@@ -1135,7 +1160,7 @@ const unlockRow=(lockedCount)=>{
       ? lockedCount+(lockedCount===1?' earlier page is':' earlier pages are')+' kept but locked'
       : 'Have a code?')+'</span><button class="pbtn ulink" id="unlockToggle">'+(lockedCount?'Open them':'Enter it')+'</button></div>'
     +'<div class="ubox" id="unlockBox" style="display:none">'
-    +'<input id="unlockIn" placeholder="MOCHI-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false">'
+    +'<input id="unlockIn" placeholder="Paste your code" autocomplete="off" autocapitalize="characters" spellcheck="false">'
     +'<button class="pbtn" id="unlockGo">Unlock</button>'
     +'<div class="um" id="unlockMsg"></div></div>';
   return wrap;
