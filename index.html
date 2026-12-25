@@ -1082,17 +1082,27 @@ const setView=(v)=>{
   window.scrollTo(0,0);
 };
 const FREE_PAST=7;
-const CODE_HASHES=["de2d28fb12d5d56582b73672e2cde04d85fbf325861f17a5f956bfa2b4b07595", "e68b61760efa42eb9253e82adfc51dd7c1e3094a07c894ce2b94c480a70e5e6f", "d173b0bc424b3d43b08d996e999c6e419d3fdf6a3c1ee7fbbc88e2af12436eed", "39bd1cdb7344b175d990e90104917b32b80a078035c63de1048315aec524879f", "f039ab27f00edfd00796e002b122adff17e25adb519c865963bc694fa5dc929d", "d4384c87356460f78d497483e3610fc2fa7d23f0cb66aab83e02b8ca8fd8f509", "1e9f247d4588feb2d3b9d8dc079bee32e4fa409be743e079c002dc6c69ed3ba0", "de7c5de6e2489f777f1d2e85989d6a4a1f2e5cc6ac3ed83b58531b61f051b79c", "4e3e284f2ba2492edbe8843d9f2061f801a739e06f46865e695181b42c85a2df", "e9f3b60b44b4e4dea6d2bf005c1b61483770e012a22109b2ef9248f0389441fa", "233765f9a38838c9f47b6f50ba9934d4dd29db77cdf13460144807e62d1d0908", "07e7359fa8b224591e7b2a306c43c9676c5b451237935b9258e3bff69fa555d6", "848de705e0528f4025ca36bfa932ee421944503850f42f0099b0cba510acea5c", "b59d9dac9c6391dd1bc057aded6fb5f2aa23c214eb7c41567a37ed503522b1f8", "25f9e4f3b99e5a3ef5746cd570a6afa930987b8844236d685e3321cd6a094fe5", "b3491440ad9c0356f28c7d9c77b0bac2bbf8260c96c9b75f451511c462283332", "8885b6ef929d0939cbb5cfdbaf515a95830a28017031dca1ded7d639695fdb3e", "962f3121b198f56e73bd3588810e927327bb5fb0ccf51d61896a9372634d81ed", "3a432206b3fef3dc0c98b562c185d7b57ed94ce671679b8891b9fe4f74a6e803", "6c78912b16499900ca3b0651a42821a652531a171fae8d8254d802bf782d6e06", "e95130ede2a00cd84bff00af95c12cbe2fe405d83e3e43af298350ed5903e6e6", "8b11b829fb5657089afd2777c7732e49a2f8e7627ffed8c1ac93fba81e8f1120", "161a2b9a3062808c5bb717f595417dcb28248a18170890c540b8547b58a9c1a1", "cf9c19c4155ae56e02c9a2addc8c1f9a0f5e6f65ebffae2ef8227b758eced275", "78a3b002b0bd0d2fd68d69c0855c8aeaad5f5bfef00f500c80b0c94e18873e9e"];
+const SUPABASE_URL='https://gecuftemxabigmpxfqsz.supabase.co';
+const SUPABASE_KEY='sb_publishable_Rj_gHRKXsFlIVeKH2W1SWw_RbJ_AGCI';
 const isUnlocked=()=>{ try{ return localStorage.getItem('mochi.unlock')==='1'; }catch(e){ return false; } };
 const normCode=(c)=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const sha256hex=async(str)=>{ const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(str));
   return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join(''); };
 const unlockTry=async(raw)=>{
   const n=normCode(raw);
-  if(n.length<8 || !(window.crypto&&crypto.subtle)) return false;
+  if(n.length<8 || !(window.crypto&&crypto.subtle)) return {ok:false,err:'short'};
   const h=await sha256hex(n);
-  if(CODE_HASHES.indexOf(h)>=0){ try{ localStorage.setItem('mochi.unlock','1'); }catch(e){} return true; }
-  return false;
+  let r;
+  try{
+    r=await fetch(SUPABASE_URL+'/rest/v1/rpc/redeem_code',{method:'POST',
+      headers:{'apikey':SUPABASE_KEY,'Authorization':'Bearer '+SUPABASE_KEY,'Content-Type':'application/json'},
+      body:JSON.stringify({p_hash:h})});
+  }catch(e){ return {ok:false,err:'net'}; }
+  if(!r.ok) return {ok:false,err:'net'};
+  let found=false; try{ found=(await r.json())===true; }catch(e){ return {ok:false,err:'net'}; }
+  if(!found) return {ok:false,err:'code'};
+  try{ localStorage.setItem('mochi.unlock','1'); }catch(e){}
+  return {ok:true};
 };
 const ORDER_URL='https://tinyurl.com/linalabs-order7';
 const OFFER_KEY='mochi.offer.seen';
@@ -1138,8 +1148,9 @@ const wireUnlock=(wrap)=>{
     box.style.display = box.style.display==='none'?'flex':'none'; if(box.style.display==='flex') inp.focus(); };
   go.onclick=async()=>{
     msg.textContent='Checking…';
-    const ok=await unlockTry(inp.value);
-    if(ok){ msg.textContent=''; toast('Unlocked. Every page is yours now.'); renderPast(); }
+    const res=await unlockTry(inp.value);
+    if(res.ok){ msg.textContent=''; toast('Unlocked. Every page is yours now.'); renderPast(); }
+    else if(res.err==='net'){ msg.textContent='Could not reach the server. Check your connection and try again.'; }
     else { msg.textContent='That code did not match. Check the four groups and try again.'; }
   };
   inp.onkeydown=(e)=>{ if(e.key==='Enter') go.click(); };
